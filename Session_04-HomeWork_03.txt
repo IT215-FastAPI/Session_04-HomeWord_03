@@ -1,0 +1,87 @@
+============ Phần 1: Báo cáo phân tích ===============
+
+1. Input của bài toán là gì?
+- keyword (string, không bắt buộc): từ khóa để tìm sản phẩm theo tên, không phân biệt chữ hoa/thường.
+- max_price (float, không bắt buộc): mức giá tối đa để lọc sản phẩm, phải là số không âm.
+- Cả hai đều được truyền dưới dạng Query Parameters trên URL, ví dụ:
+  GET /products?keyword=mouse&max_price=300000
+
+
+2. Output mong muốn là gì?
+- Nếu không truyền tham số nào: trả về toàn bộ danh sách sản phẩm.
+- Nếu chỉ truyền keyword: trả về các sản phẩm có tên chứa từ khóa đó.
+- Nếu chỉ truyền max_price: trả về các sản phẩm có price <= max_price.
+- Nếu truyền cả hai: trả về các sản phẩm thỏa mãn đồng thời cả hai điều kiện.
+- Nếu max_price < 0: trả về lỗi rõ ràng dạng:
+  {
+    "detail": "max_price không được âm"
+  }
+
+
+3. Đề xuất giải pháp xử lý bài toán
+- Sử dụng FastAPI Query Parameters cho keyword và max_price, cả hai đều optional (giá trị mặc định là None).
+- Validate dữ liệu đầu vào trước khi xử lý: nếu max_price được truyền và nhỏ hơn 0, dừng xử lý ngay và trả lỗi bằng HTTPException (status_code=400), FastAPI sẽ tự động trả về đúng định dạng {"detail": "..."}.
+- Áp dụng lọc theo từng điều kiện một cách độc lập và tuần tự:
+  + Bắt đầu từ danh sách đầy đủ products.
+  + Nếu có keyword, lọc lại danh sách theo điều kiện tên chứa từ khóa (chuyển cả hai về chữ thường để so sánh không phân biệt hoa/thường).
+  + Nếu có max_price, tiếp tục lọc danh sách kết quả theo điều kiện giá <= max_price.
+- Vì lọc tuần tự trên cùng một danh sách kết quả, hai điều kiện sẽ tự động được kết hợp theo logic AND khi cả hai được truyền cùng lúc.
+
+
+4. Thiết kế các bước xử lý bài toán
+Bước 1: Nhận request GET /products cùng các query parameters keyword, max_price (có thể có hoặc không).
+Bước 2: Kiểm tra max_price — nếu được truyền và < 0, trả lỗi 400 với detail "max_price không được âm", dừng xử lý.
+Bước 3: Gán result = products (toàn bộ danh sách ban đầu).
+Bước 4: Nếu keyword khác None, lọc result giữ lại các sản phẩm có keyword.lower() nằm trong product["name"].lower().
+Bước 5: Nếu max_price khác None, lọc tiếp result giữ lại các sản phẩm có product["price"] <= max_price.
+Bước 6: Trả về result (đã được lọc theo các điều kiện áp dụng, hoặc nguyên danh sách nếu không có điều kiện nào).
+
+
+============ Phần 2: Triển khai code ===============
+
+Giải thích các điểm chính trong main.py:
+
+1. Khởi tạo ứng dụng FastAPI:
+   app = FastAPI()
+
+2. Khai báo keyword và max_price bằng Query Parameters:
+   def search_products(
+       keyword: Optional[str] = Query(default=None),
+       max_price: Optional[float] = Query(default=None)
+   ):
+   - Cả hai đều có kiểu Optional và giá trị mặc định None, nghĩa là không bắt buộc phải truyền.
+   - keyword: str, max_price: float — đúng kiểu dữ liệu theo yêu cầu đề bài.
+
+3. Xử lý bẫy dữ liệu (max_price âm):
+   if max_price is not None and max_price < 0:
+       raise HTTPException(status_code=400, detail="max_price không được âm")
+   - Dùng HTTPException để trả lỗi đúng định dạng {"detail": "..."} mà FastAPI tự xử lý.
+   - Kiểm tra "is not None" trước để tránh lỗi so sánh khi max_price không được truyền.
+
+4. Logic lọc dữ liệu:
+   - Lọc theo keyword (không phân biệt hoa/thường bằng .lower()):
+     result = [p for p in result if keyword.lower() in p["name"].lower()]
+   - Lọc theo max_price:
+     result = [p for p in result if p["price"] <= max_price]
+   - Hai bước lọc được áp dụng tuần tự trên cùng biến result, nên khi cả hai điều kiện được truyền, sản phẩm trả về phải thỏa mãn cả hai (logic AND).
+
+5. Trả về toàn bộ products nếu không truyền tham số nào — vì result được gán mặc định bằng products và không bị lọc thêm khi keyword, max_price đều là None.
+
+
+============ Kiểm tra với các ví dụ trong đề bài ===============
+
+Ví dụ 1: GET /products?keyword=mouse
+-> Trả về [{"id": 2, "name": "Mouse", "price": 200000}]
+
+Ví dụ 2: GET /products?max_price=1000000
+-> Trả về các sản phẩm có giá <= 1.000.000:
+   [{"id": 2, "name": "Mouse", "price": 200000}, {"id": 3, "name": "Keyboard", "price": 500000}]
+
+Ví dụ 3: GET /products?keyword=mouse&max_price=300000
+-> Trả về [{"id": 2, "name": "Mouse", "price": 200000}] (thỏa cả 2 điều kiện)
+
+Ví dụ 4: GET /products?max_price=-1
+-> Trả về lỗi: {"detail": "max_price không được âm"}
+
+Ví dụ 5: GET /products (không truyền gì)
+-> Trả về toàn bộ 4 sản phẩm trong danh sách.
